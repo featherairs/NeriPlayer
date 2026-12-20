@@ -40,6 +40,12 @@ val coverageSources = tasks.register<Sync>("collectCoverageSources") {
 }
 
 val isGithubPullRequest = providers.environmentVariable("GITHUB_EVENT_NAME").orNull == "pull_request"
+
+// BYD fork：让小迪把本应用当成白名单里的音乐应用（默认网易云 IoT 版包名），
+// 同时给小迪一个可绑定的控制服务登记名；非 BYD 构建不受影响。
+val bydBuildEnabled = (project.findProperty("neri.byd.enabled") as String?)?.toBoolean() ?: false
+val bydApplicationId = (project.findProperty("neri.byd.applicationId") as String?)
+    ?.takeIf { it.isNotBlank() } ?: "com.netease.cloudmusic.iot"
 val isIdeBuild = listOf("android.injected.invoked.from.ide", "idea.active").any { propertyName ->
     (project.findProperty(propertyName) as String?)?.toBoolean() == true ||
         providers.systemProperty(propertyName).orNull?.toBoolean() == true
@@ -113,7 +119,7 @@ android {
     println("buildUUID: $buildUUID")
 
     defaultConfig {
-        applicationId = "moe.ouom.neriplayer"
+        applicationId = if (bydBuildEnabled) bydApplicationId else "moe.ouom.neriplayer"
         val inviteScheme = "neriplayer"
         manifestPlaceholders["listenTogetherInviteScheme"] = inviteScheme
         buildConfigField("String", "LISTEN_TOGETHER_INVITE_SCHEME", "\"$inviteScheme\"")
@@ -130,7 +136,10 @@ android {
         val releaseSigningConfig = signingConfigs.getByName("release")
 
         debug {
-            applicationIdSuffix = ".debug"
+            // BYD 构建要与白名单包名完全一致，不能带 .debug 后缀
+            if (!bydBuildEnabled) {
+                applicationIdSuffix = ".debug"
+            }
             val inviteScheme = "neriplayer-debug"
             manifestPlaceholders["listenTogetherInviteScheme"] = inviteScheme
             buildConfigField("String", "LISTEN_TOGETHER_INVITE_SCHEME", "\"$inviteScheme\"")
@@ -146,7 +155,10 @@ android {
                     abiFilters += defaultReleaseAbiFilters
                 }
             }
-            if (releaseSigningReady) {
+            if (bydBuildEnabled) {
+                // 自用 fork：Release 也交给 debug keystore 签名，保证 U 盘直装可用
+                signingConfig = signingConfigs.getByName("debug")
+            } else if (releaseSigningReady) {
                 signingConfig = releaseSigningConfig
             }
             proguardFiles(

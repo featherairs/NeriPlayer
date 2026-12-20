@@ -3,6 +3,7 @@ package moe.ouom.neriplayer.activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import moe.ouom.neriplayer.util.platform.PHONE_SMALLEST_SCREEN_WIDTH_DP
+import moe.ouom.neriplayer.util.platform.isBydHeadUnit
 import moe.ouom.neriplayer.util.platform.usesPhonePortraitLock
 
 internal data class NowPlayingOrientationState(
@@ -38,4 +39,8 @@ internal fun shouldHideTabletNavigationBar(
     smallestScreenWidthDp: Int,
     isLandscape: Boolean,
     safeModeActive: Boolean
-): Boolean = smallestScreenWidthDp >= PHONE_SMALLEST_SCREEN_WIDTH_DP && isLandscape && !safeModeActive
+): Boolean = smallestScreenWidthDp >= PHONE_SMALLEST_SCREEN_WIDTH_DP &&
+    isLandscape &&
+    !safeModeActive &&
+    // 比亚迪车机的底部任务栏挂在系统导航栏上，隐藏导航栏会把 Dock 一起吞掉
+    !isBydHeadUnit()

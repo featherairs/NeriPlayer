@@ -32,6 +32,7 @@ import android.os.Build
 import android.webkit.WebView
 import androidx.work.Configuration as WorkConfiguration
 import moe.ouom.neriplayer.activity.UsbDeviceAttachHandling
+import moe.ouom.neriplayer.byd.BydVoiceRegistrar
 import moe.ouom.neriplayer.core.appicon.AppIconSync
 import moe.ouom.neriplayer.core.di.AppContainer
 import moe.ouom.neriplayer.core.di.player.installPlayerDependencies
@@ -123,6 +124,8 @@ class NeriPlayerApplication : Application(), WorkConfiguration.Provider {
             return
         }
         initializeNormalComponents()
+        // BYD 车机：每次进程启动向小迪登记一次音乐应用身份（非 BYD 设备内部直接跳过）
+        BydVoiceRegistrar.register(this)
         if (shouldTrimUidtPendingJobs(runningInMainProcess, Build.VERSION.SDK_INT)) {
             AppContainer.launchBackgroundIo {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

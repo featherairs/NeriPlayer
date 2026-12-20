@@ -407,6 +407,37 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- BYD 小迪语音：白名单包名（com.netease.cloudmusic.iot）下接收 AUTOVOICE 广播与旧酷我车机按键广播 -->
+        <receiver
+            android:name=".byd.BydVoiceReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.byd.action.AUTOVOICE_SEARCH" />
+                <action android:name="com.byd.action.AUTOVOICE_SEARCH_PLUS" />
+                <action android:name="com.byd.action.AUTOVOICE_PLAY_RANDOM" />
+                <action android:name="com.byd.action.AUTOVOICE_PLAY_FAVORITE" />
+                <action android:name="com.byd.action.AUTOVOICE_PLAY_LATELY" />
+                <action android:name="com.byd.action.AUTOVOICE_PLAY_DOWNLOAD" />
+                <action android:name="com.byd.action.AUTOVOICE_RECOMMEND" />
+                <action android:name="com.byd.action.AUTOVOICE_JUMP_TO" />
+                <action android:name="com.byd.action.AUTOVOICE_PLAY" />
+                <action android:name="com.byd.action.AUTOVOICE_PAUSE" />
+                <action android:name="com.byd.action.AUTOVOICE_RESUME" />
+                <action android:name="com.byd.action.AUTOVOICE_NEXT" />
+                <action android:name="com.byd.action.AUTOVOICE_PREVIOUS" />
+                <action android:name="com.byd.action.AUTOVOICE_STOP" />
+                <action android:name="com.byd.action.AUTOVOICE_PLAY_PAUSE" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="cn.kuwo.kwmusicauto.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 小迪登记的控制服务（EXTRA_SERVICE_NAME 指向它），把 startService 指令转给语音处理器 -->
+        <service
+            android:name=".byd.BydVoiceControlService"
+            android:exported="true" />
     </application>
 
 </manifest>

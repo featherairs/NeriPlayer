@@ -45,6 +45,24 @@ internal const val PHONE_SMALLEST_SCREEN_WIDTH_DP = 600
 internal fun isCarUiMode(uiMode: Int): Boolean =
     uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_CAR
 
+private val BYD_DEVICE_MARKERS = listOf("byd", "dilink", "比亚迪")
+
+/**
+ * 比亚迪 DiLink 车机：底部 Dock 被系统当作导航栏，隐藏导航栏会把任务栏一起吞掉，
+ * 同时小迪语音按 BYD 白名单包名路由指令，两者都需要识别车机身份。
+ */
+internal fun isBydHeadUnit(
+    manufacturer: String? = Build.MANUFACTURER,
+    brand: String? = Build.BRAND,
+    product: String? = Build.PRODUCT,
+    device: String? = Build.DEVICE,
+    model: String? = Build.MODEL,
+    hardware: String? = Build.HARDWARE
+): Boolean = listOf(manufacturer, brand, product, device, model, hardware).any { value ->
+    val normalized = value?.trim()?.lowercase() ?: return@any false
+    normalized.isNotEmpty() && BYD_DEVICE_MARKERS.any { marker -> marker in normalized }
+}
+
 // 车机短边经常小于手机和平板的分界值，锁定竖屏会让横屏窗口只剩中间一条
 internal fun usesPhonePortraitLock(smallestScreenWidthDp: Int, uiMode: Int): Boolean =
     smallestScreenWidthDp < PHONE_SMALLEST_SCREEN_WIDTH_DP && !isCarUiMode(uiMode)

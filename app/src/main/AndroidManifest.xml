@@ -37,6 +37,23 @@
     <!-- 仅在用户确认安装应用内更新时使用，系统会再弹出自己的确认页 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- BYD DiLink 100：Android 11+ 包可见性。未声明时 targetSdk 36 的构建无法 bindService 到小迪媒体服务，
+         表现为小迪只登记了旧广播却永远拿不到播放控制，点歌回落酷狗。 -->
+    <queries>
+        <package android:name="com.byd.autovoice" />
+        <package android:name="com.byd.mediacenter" />
+        <package android:name="com.byd.launcher" />
+        <intent>
+            <action android:name="com.byd.action.AUTOVOICE_MEDIA_REGISTER" />
+        </intent>
+        <intent>
+            <action android:name="com.byd.action.AUTOVOICE_COMMON_CONTROL" />
+        </intent>
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -414,16 +431,10 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- BYD 小迪语音（DiLink 100 官方协议 AUTOVOICE_COMMON_* + 旧协议兜底） -->
+        <!-- BYD 小迪语音（旧 AUTOVOICE_* 广播与旧酷我车机按键广播兜底） -->
         <receiver
             android:name=".byd.BydVoiceReceiver"
             android:exported="true">
-            <intent-filter>
-                <action android:name="com.byd.action.AUTOVOICE_COMMON_CONTROL" />
-                <action android:name="com.byd.action.AUTOVOICE_COMMON_OPERATION" />
-                <action android:name="com.byd.action.AUTOVOICE_COMMON_QUERY" />
-                <action android:name="com.byd.action.AUTOVOICE_MEDIA_REGISTER" />
-            </intent-filter>
             <intent-filter>
                 <action android:name="com.byd.action.AUTOVOICE_SEARCH" />
                 <action android:name="com.byd.action.AUTOVOICE_SEARCH_PLUS" />
@@ -442,8 +453,21 @@
                 <action android:name="com.byd.action.AUTOVOICE_PLAY_PAUSE" />
             </intent-filter>
             <intent-filter>
-                <action android:name="android.intent.action.MEDIA_BUTTON" />
                 <action android:name="cn.kuwo.kwmusicauto.action.MEDIA_BUTTON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- BYD 小迪语音 DiLink 100 官方协议：类名与官方汽水音乐车机版接收器一致，
+             小迪按显式组件投递 AUTOVOICE_COMMON_* / AUTOVOICE_MEDIA_REGISTER 时也能命中。 -->
+        <receiver
+            android:name="com.luna.music.car.adaption.platform.BYDMediaReceiverImpl"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.byd.action.AUTOVOICE_COMMON_CONTROL" />
+                <action android:name="com.byd.action.AUTOVOICE_COMMON_OPERATION" />
+                <action android:name="com.byd.action.AUTOVOICE_COMMON_QUERY" />
+                <action android:name="com.byd.action.AUTOVOICE_MEDIA_REGISTER" />
             </intent-filter>
         </receiver>
 
@@ -451,6 +475,17 @@
         <service
             android:name=".byd.BydVoiceControlService"
             android:exported="true" />
+
+        <!-- BYD 兼容：官方汽水音乐车机版媒体浏览服务组件名（标准 MediaBrowserService 协议）。 -->
+        <service
+            android:name="com.luna.player.impl.playerservice.MediaBrowserPlayerService"
+            android:enabled="true"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** 接收小迪（com.byd.action.AUTOVOICE_*）与旧酷我车机协议广播 */
-class BydVoiceReceiver : BroadcastReceiver() {
+open class BydVoiceReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent == null) return
         BydVoiceRegistrar.register(context)

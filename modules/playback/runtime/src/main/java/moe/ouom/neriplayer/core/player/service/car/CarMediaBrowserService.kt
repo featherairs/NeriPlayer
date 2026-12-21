@@ -30,7 +30,7 @@ import moe.ouom.neriplayer.core.player.service.car.library.CarLibraryItem
 import moe.ouom.neriplayer.core.player.service.car.library.CarMediaIds
 import moe.ouom.neriplayer.core.player.service.car.library.CarMediaLibrary
 
-class CarMediaBrowserService : MediaBrowserServiceCompat() {
+open class CarMediaBrowserService : MediaBrowserServiceCompat() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var playbackBinding: CarPlaybackBinder? = null
     private var bindingRequested = false

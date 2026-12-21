@@ -73,11 +73,15 @@ internal object BydMediaBridge {
     @Volatile
     private var bound = false
 
+    private var reconnectAttempts = 0
+    private var retryScheduled = false
+
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
             bound = true
             binding = false
-            Log.i(TAG, "autovoice service connected: $name")
+            reconnectAttempts = 0
+            BydBridgeDebug.toast(appContext, "已连接小迪服务")
             if (service != null) {
                 registerOnService(service)
             }
@@ -86,21 +90,21 @@ internal object BydMediaBridge {
         override fun onServiceDisconnected(name: ComponentName?) {
             bound = false
             binding = false
-            Log.w(TAG, "autovoice service disconnected: $name")
+            BydBridgeDebug.toast(appContext, "小迪服务断开，将重连")
             scheduleRebind()
         }
 
         override fun onBindingDied(name: ComponentName?) {
             bound = false
             binding = false
-            Log.w(TAG, "autovoice binding died: $name")
+            BydBridgeDebug.toast(appContext, "小迪服务绑定失效，将重连")
             scheduleRebind()
         }
 
         override fun onNullBinding(name: ComponentName?) {
             bound = false
             binding = false
-            Log.w(TAG, "autovoice null binding: $name")
+            BydBridgeDebug.toast(appContext, "小迪服务返回空绑定")
             scheduleRebind()
         }
     }
@@ -117,22 +121,45 @@ internal object BydMediaBridge {
     fun register(context: Context) {
         val app = context.applicationContext
         appContext = app
+        BydBridgeDebug.attach(app)
         if (bound || binding) return
         binding = true
         try {
             val intent = Intent(ACTION_MEDIA_REGISTER).setPackage(PKG_AUTOVOICE)
             val ok = app.bindService(intent, connection, Context.BIND_AUTO_CREATE)
-            Log.d(TAG, "bind autovoice media service -> $ok")
-            if (!ok) binding = false
+            BydBridgeDebug.log("bind autovoice media service -> $ok")
+            if (!ok) {
+                binding = false
+                BydBridgeDebug.toast(app, "绑定小迪服务失败(false)")
+                scheduleRebind()
+            } else {
+                // 部分车机 bindService 返回 true 但服务迟迟不回调，超时后重新发起
+                handler.postDelayed({
+                    if (!bound && appContext === app) {
+                        binding = false
+                        BydBridgeDebug.toast(app, "连接小迪服务超时，重试")
+                        scheduleRebind()
+                    }
+                }, 6000L)
+            }
         } catch (error: Throwable) {
             binding = false
+            BydBridgeDebug.toast(app, "绑定小迪服务异常: ${error.javaClass.simpleName}")
             Log.w(TAG, "bind autovoice media service failed", error)
+            scheduleRebind()
         }
     }
 
     private fun scheduleRebind() {
         val ctx = appContext ?: return
-        handler.postDelayed({ if (appContext === ctx) register(ctx) }, 3000L)
+        if (retryScheduled || reconnectAttempts >= 15) return
+        retryScheduled = true
+        handler.postDelayed({
+            retryScheduled = false
+            if (bound || binding) return@postDelayed
+            reconnectAttempts++
+            if (appContext === ctx) register(ctx)
+        }, 4000L)
     }
 
     private fun registerOnService(service: IBinder) {
@@ -146,8 +173,9 @@ internal object BydMediaBridge {
             data.writeStrongBinder(listenerBinder)
             val ok = service.transact(1, data, reply, 0)
             reply.readException()
-            Log.i(TAG, "IBydMediaAIDL.register ok=$ok pkg=${ctx.packageName}")
+            BydBridgeDebug.toast(ctx, "IBydMediaAIDL 登记 ok=$ok")
         } catch (error: Throwable) {
+            BydBridgeDebug.toast(ctx, "IBydMediaAIDL 登记异常: ${error.javaClass.simpleName}")
             Log.w(TAG, "IBydMediaAIDL.register failed", error)
         } finally {
             reply.recycle()
@@ -159,8 +187,10 @@ internal object BydMediaBridge {
     suspend fun handleBroadcast(context: Context, intent: Intent) {
         val app = context.applicationContext
         appContext = app
+        BydBridgeDebug.attach(app)
         val action = intent.action ?: return
         if (action == ACTION_MEDIA_REGISTER || action == ACTION_COMMON_RESULT) {
+            BydBridgeDebug.toast(app, "收到注册请求 $action")
             register(app)
             return
         }
@@ -176,7 +206,8 @@ internal object BydMediaBridge {
             ACTION_COMMON_QUERY -> intent.getStringExtra(EXTRA_QUERY_PARAM)
             else -> null
         }
-        Log.d(TAG, "broadcast action=$action method=$method param=$param")
+        BydBridgeDebug.toast(app, "收到广播 ${action.substringAfterLast('.')} / ${method.orEmpty()}")
+        BydBridgeDebug.log("broadcast action=$action method=$method param=$param")
         when (action) {
             ACTION_COMMON_CONTROL -> handleControl(app, method.orEmpty(), param)
             ACTION_COMMON_OPERATION -> handleOperation(app, method.orEmpty(), param)
@@ -188,6 +219,7 @@ internal object BydMediaBridge {
 
     private fun dispatchFromListener(kind: Int, method: String, param: String?) {
         val ctx = appContext ?: return
+        BydBridgeDebug.toast(ctx, "收到直调 ${kindLabel(kind)} / $method")
         scope.launch {
             try {
                 when (kind) {
@@ -199,6 +231,13 @@ internal object BydMediaBridge {
                 Log.w(TAG, "listener dispatch failed kind=$kind method=$method", error)
             }
         }
+    }
+
+    private fun kindLabel(kind: Int): String = when (kind) {
+        2 -> "control"
+        3 -> "operation"
+        4 -> "query"
+        else -> "kind$kind"
     }
 
     private suspend fun handleControl(context: Context, method: String, param: String?) {
@@ -250,7 +289,11 @@ internal object BydMediaBridge {
                 val (keyword, artist) = parseSearchParam(param)
                 bringAppToFront(context)
                 val ok = BydVoiceCommandHandler.searchAndPlay(context, keyword, artist)
-                Log.i(TAG, "searchMusic keyword=$keyword artist=$artist ok=$ok")
+                BydBridgeDebug.toast(
+                    context,
+                    "点歌 $keyword${if (artist != null) " / $artist" else ""} -> ${if (ok) "已播放" else "未找到"}"
+                )
+                BydBridgeDebug.log("searchMusic keyword=$keyword artist=$artist ok=$ok")
                 sendResult(method, if (ok) CODE_SUCCESS else CODE_NO_DATA)
             }
             "play", "pause", "next", "previous" -> {
@@ -336,7 +379,7 @@ internal object BydMediaBridge {
                 putExtra("result", result)
             }
             ctx.sendBroadcast(intent)
-            Log.d(TAG, "reply mediaApp=${ctx.packageName} result=$result")
+            BydBridgeDebug.log("reply mediaApp=${ctx.packageName} result=$result")
         } catch (error: Throwable) {
             Log.w(TAG, "send result failed", error)
         }

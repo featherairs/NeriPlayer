@@ -30,5 +30,7 @@ internal object BydVoiceRegistrar {
             context.sendBroadcast(intent)
             Log.d(TAG, "registered as BYD music app: ${context.packageName}")
         }.onFailure { Log.w(TAG, "register failed", it) }
+        // 新协议：绑定小迪的 AUTOVOICE_MEDIA_REGISTER 服务并登记 IBydMediaListener
+        BydMediaBridge.register(context)
     }
 }

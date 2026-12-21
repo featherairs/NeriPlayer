@@ -134,6 +134,12 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity-alias>
+        <!-- BYD 兼容入口：官方汽水音乐车机版的主 Activity 组件名，供小迪/语音默认音乐按组件名拉起 -->
+        <activity-alias
+            android:name="com.luna.music.car.app.framework.ui.MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:targetActivity=".activity.AppHostActivity" />
         <!-- 可选图标，每个 AppIconPreset 对应一个，同一时刻只启用一个入口，由 LauncherIconEntries 切换 -->
         <activity-alias
             android:name=".activity.launcher.Sakura"
@@ -408,10 +414,16 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- BYD 小迪语音：白名单包名（com.luna.music.car 汽水音乐车机版）下接收 AUTOVOICE 广播与旧酷我车机按键广播 -->
+        <!-- BYD 小迪语音（DiLink 100 官方协议 AUTOVOICE_COMMON_* + 旧协议兜底） -->
         <receiver
             android:name=".byd.BydVoiceReceiver"
             android:exported="true">
+            <intent-filter>
+                <action android:name="com.byd.action.AUTOVOICE_COMMON_CONTROL" />
+                <action android:name="com.byd.action.AUTOVOICE_COMMON_OPERATION" />
+                <action android:name="com.byd.action.AUTOVOICE_COMMON_QUERY" />
+                <action android:name="com.byd.action.AUTOVOICE_MEDIA_REGISTER" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="com.byd.action.AUTOVOICE_SEARCH" />
                 <action android:name="com.byd.action.AUTOVOICE_SEARCH_PLUS" />
@@ -430,6 +442,7 @@
                 <action android:name="com.byd.action.AUTOVOICE_PLAY_PAUSE" />
             </intent-filter>
             <intent-filter>
+                <action android:name="android.intent.action.MEDIA_BUTTON" />
                 <action android:name="cn.kuwo.kwmusicauto.action.MEDIA_BUTTON" />
             </intent-filter>
         </receiver>

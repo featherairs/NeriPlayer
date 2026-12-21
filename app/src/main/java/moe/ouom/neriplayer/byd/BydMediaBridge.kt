@@ -1,0 +1,495 @@
+package moe.ouom.neriplayer.byd
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.Binder
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Parcel
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import moe.ouom.neriplayer.core.player.PlayerManager
+import moe.ouom.neriplayer.core.player.queue.policy.QueueRepeatMode
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 比亚迪 DiLink 100 小迪媒体协议桥。
+ *
+ * 官方汽水音乐车机版（com.luna.music.car）在 manifest 里注册：
+ *  - receiver: AUTOVOICE_COMMON_CONTROL / COMMON_OPERATION / COMMON_QUERY / MEDIA_REGISTER
+ *  - 通过 bindService(AUTOVOICE_MEDIA_REGISTER -> com.byd.autovoice) 取得 IBydMediaAIDL，
+ *    以其事务码 1 注册包名、媒体类型 [1001] 与 IBydMediaListener。
+ *  - 命令结果以广播 AUTOVOICE_COMMON_RESULT 回给 com.byd.autovoice（extras: mediaApp / result）。
+ *
+ * 这里按官方报文实现最小可用子集：播放/暂停/上下曲/搜索点歌/播放状态查询/播放模式。
+ */
+internal object BydMediaBridge {
+    private const val TAG = "NeriBydMedia"
+
+    const val ACTION_COMMON_CONTROL = "com.byd.action.AUTOVOICE_COMMON_CONTROL"
+    const val ACTION_COMMON_OPERATION = "com.byd.action.AUTOVOICE_COMMON_OPERATION"
+    const val ACTION_COMMON_QUERY = "com.byd.action.AUTOVOICE_COMMON_QUERY"
+    const val ACTION_COMMON_RESULT = "com.byd.action.AUTOVOICE_COMMON_RESULT"
+    const val ACTION_MEDIA_REGISTER = "com.byd.action.AUTOVOICE_MEDIA_REGISTER"
+
+    private const val EXTRA_CONTROL_METHOD = "EXTRA_COMMON_CONTROL_METHOD"
+    private const val EXTRA_CONTROL_PARAM = "EXTRA_COMMON_CONTROL_PARAM"
+    private const val EXTRA_OPERATION_METHOD = "EXTRA_COMMON_OPERATION_METHOD"
+    private const val EXTRA_OPERATION_PARAM = "EXTRA_COMMON_OPERATION_PARAM"
+    private const val EXTRA_QUERY_METHOD = "EXTRA_COMMON_QUERY_METHOD"
+    private const val EXTRA_QUERY_PARAM = "EXTRA_COMMON_QUERY_PARAM"
+
+    private const val PKG_AUTOVOICE = "com.byd.autovoice"
+    private const val AIDL_DESCRIPTOR = "com.bydsdk.autovoice.IBydMediaAIDL"
+    private const val LISTENER_DESCRIPTOR = "com.bydsdk.autovoice.IBydMediaListener"
+
+    private const val MEDIA_TYPE_MUSIC = 1001
+    private const val MEDIA_SOURCE_ONLINE_MUSIC = 12
+    private const val STATE_PLAY = 1
+    private const val STATE_PAUSE = 2
+
+    private const val CODE_SUCCESS = 0
+    private const val CODE_ERROR = 1
+    private const val CODE_NOT_SUPPORT = 3
+    private const val CODE_NO_DATA = 7
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val handler = Handler(Looper.getMainLooper())
+    private val listenerBinder = BydMediaListenerBinder()
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var binding = false
+
+    @Volatile
+    private var bound = false
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            bound = true
+            binding = false
+            Log.i(TAG, "autovoice service connected: $name")
+            if (service != null) {
+                registerOnService(service)
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            bound = false
+            binding = false
+            Log.w(TAG, "autovoice service disconnected: $name")
+            scheduleRebind()
+        }
+
+        override fun onBindingDied(name: ComponentName?) {
+            bound = false
+            binding = false
+            Log.w(TAG, "autovoice binding died: $name")
+            scheduleRebind()
+        }
+
+        override fun onNullBinding(name: ComponentName?) {
+            bound = false
+            binding = false
+            Log.w(TAG, "autovoice null binding: $name")
+            scheduleRebind()
+        }
+    }
+
+    fun isOfficialAction(action: String?): Boolean = when (action) {
+        ACTION_COMMON_CONTROL,
+        ACTION_COMMON_OPERATION,
+        ACTION_COMMON_QUERY,
+        ACTION_MEDIA_REGISTER,
+        ACTION_COMMON_RESULT -> true
+        else -> false
+    }
+
+    fun register(context: Context) {
+        val app = context.applicationContext
+        appContext = app
+        if (bound || binding) return
+        binding = true
+        try {
+            val intent = Intent(ACTION_MEDIA_REGISTER).setPackage(PKG_AUTOVOICE)
+            val ok = app.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+            Log.d(TAG, "bind autovoice media service -> $ok")
+            if (!ok) binding = false
+        } catch (error: Throwable) {
+            binding = false
+            Log.w(TAG, "bind autovoice media service failed", error)
+        }
+    }
+
+    private fun scheduleRebind() {
+        val ctx = appContext ?: return
+        handler.postDelayed({ if (appContext === ctx) register(ctx) }, 3000L)
+    }
+
+    private fun registerOnService(service: IBinder) {
+        val ctx = appContext ?: return
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            data.writeInterfaceToken(AIDL_DESCRIPTOR)
+            data.writeString(ctx.packageName)
+            data.writeIntArray(intArrayOf(MEDIA_TYPE_MUSIC))
+            data.writeStrongBinder(listenerBinder)
+            val ok = service.transact(1, data, reply, 0)
+            reply.readException()
+            Log.i(TAG, "IBydMediaAIDL.register ok=$ok pkg=${ctx.packageName}")
+        } catch (error: Throwable) {
+            Log.w(TAG, "IBydMediaAIDL.register failed", error)
+        } finally {
+            reply.recycle()
+            data.recycle()
+        }
+    }
+
+    /** 处理 manifest receiver 收到的官方广播。 */
+    suspend fun handleBroadcast(context: Context, intent: Intent) {
+        val app = context.applicationContext
+        appContext = app
+        val action = intent.action ?: return
+        if (action == ACTION_MEDIA_REGISTER || action == ACTION_COMMON_RESULT) {
+            register(app)
+            return
+        }
+        val method: String? = when (action) {
+            ACTION_COMMON_CONTROL -> intent.getStringExtra(EXTRA_CONTROL_METHOD)
+            ACTION_COMMON_OPERATION -> intent.getStringExtra(EXTRA_OPERATION_METHOD)
+            ACTION_COMMON_QUERY -> intent.getStringExtra(EXTRA_QUERY_METHOD)
+            else -> return
+        }
+        val param: String? = when (action) {
+            ACTION_COMMON_CONTROL -> intent.getStringExtra(EXTRA_CONTROL_PARAM)
+            ACTION_COMMON_OPERATION -> intent.getStringExtra(EXTRA_OPERATION_PARAM)
+            ACTION_COMMON_QUERY -> intent.getStringExtra(EXTRA_QUERY_PARAM)
+            else -> null
+        }
+        Log.d(TAG, "broadcast action=$action method=$method param=$param")
+        when (action) {
+            ACTION_COMMON_CONTROL -> handleControl(app, method.orEmpty(), param)
+            ACTION_COMMON_OPERATION -> handleOperation(app, method.orEmpty(), param)
+            ACTION_COMMON_QUERY -> handleQuery(app, method.orEmpty(), param)
+        }
+        // 官方在每次 COMMON_* 处理完后都会确保已绑定注册
+        register(app)
+    }
+
+    private fun dispatchFromListener(kind: Int, method: String, param: String?) {
+        val ctx = appContext ?: return
+        scope.launch {
+            try {
+                when (kind) {
+                    2 -> handleControl(ctx, method, param)
+                    3 -> handleOperation(ctx, method, param)
+                    4 -> handleQuery(ctx, method, param)
+                }
+            } catch (error: Throwable) {
+                Log.w(TAG, "listener dispatch failed kind=$kind method=$method", error)
+            }
+        }
+    }
+
+    private suspend fun handleControl(context: Context, method: String, param: String?) {
+        Log.d(TAG, "control method=$method param=$param")
+        val result: Boolean = when (method) {
+            "play", "pause", "next", "previous" -> {
+                if (method == "play") bringAppToFront(context)
+                BydVoiceCommandHandler.handleTransport(context, method)
+            }
+            "setPlayPattern" -> applyPlayPattern(parsePatternParam(param))
+            "jumpToPlay" -> {
+                val seconds = parseTimeSeconds(param)
+                if (seconds != null) {
+                    BydVoiceCommandHandler.ensurePlayer(context)
+                    PlayerManager.seekTo(seconds * 1000L)
+                    if (PlayerManager.hasItems()) {
+                        PlayerManager.play()
+                        BydVoiceCommandHandler.startPlaybackService(context)
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+            "forward", "rewind" -> {
+                BydVoiceCommandHandler.ensurePlayer(context)
+                val delta = (parseTimeSecondsOrNull(param) ?: 30) * 1000L
+                val target = (PlayerManager.playbackPositionFlow.value + if (method == "forward") delta else -delta)
+                    .coerceAtLeast(0L)
+                PlayerManager.seekTo(target)
+                true
+            }
+            "collect" -> favoriteCurrent(context, add = true)
+            "unCollect" -> favoriteCurrent(context, add = false)
+            "playFavorite", "playLately", "playRecommend", "playMySongList",
+            "openFavorite", "openLately", "openCollect" -> BydVoiceCommandHandler.handleContinue(context)
+            else -> {
+                sendResult(method, CODE_NOT_SUPPORT)
+                return
+            }
+        }
+        sendResult(method, if (result) CODE_SUCCESS else CODE_NO_DATA)
+    }
+
+    private suspend fun handleOperation(context: Context, method: String, param: String?) {
+        Log.d(TAG, "operation method=$method param=$param")
+        when (method) {
+            "searchMusic" -> {
+                val (keyword, artist) = parseSearchParam(param)
+                bringAppToFront(context)
+                val ok = BydVoiceCommandHandler.searchAndPlay(context, keyword, artist)
+                Log.i(TAG, "searchMusic keyword=$keyword artist=$artist ok=$ok")
+                sendResult(method, if (ok) CODE_SUCCESS else CODE_NO_DATA)
+            }
+            "play", "pause", "next", "previous" -> {
+                if (method == "play") bringAppToFront(context)
+                val ok = BydVoiceCommandHandler.handleTransport(context, method)
+                sendResult(method, if (ok) CODE_SUCCESS else CODE_NO_DATA)
+            }
+            "playFavorite", "playLately", "playRecommend", "playMySongList",
+            "openFavorite", "openLately", "openCollect" -> {
+                val ok = BydVoiceCommandHandler.handleContinue(context)
+                sendResult(method, if (ok) CODE_SUCCESS else CODE_NO_DATA)
+            }
+            "collect" -> {
+                bringAppToFront(context)
+                val ok = favoriteCurrent(context, add = true)
+                sendResult(method, if (ok) CODE_SUCCESS else CODE_NO_DATA)
+            }
+            "unCollect" -> {
+                val ok = favoriteCurrent(context, add = false)
+                sendResult(method, if (ok) CODE_SUCCESS else CODE_NO_DATA)
+            }
+            else -> sendResult(method, CODE_NOT_SUPPORT)
+        }
+    }
+
+    private suspend fun handleQuery(context: Context, method: String, param: String?) {
+        Log.d(TAG, "query method=$method param=$param")
+        try {
+            BydVoiceCommandHandler.ensurePlayer(context)
+        } catch (error: Throwable) {
+            Log.w(TAG, "query ensure player failed", error)
+        }
+        val msg: Any? = when (method) {
+            "getPlayStatus" -> JSONObject().put("playStatus", playbackState())
+            "getPlayState" -> JSONObject()
+                .put("playStatus", playbackState())
+                .put("mediaType", MEDIA_TYPE_MUSIC)
+                .put("mediaSource", MEDIA_SOURCE_ONLINE_MUSIC)
+            "getPlayContent" -> {
+                val song = PlayerManager.currentSongFlow.value
+                JSONObject()
+                    .put("name", song?.name.orEmpty())
+                    .put("artist", song?.artist.orEmpty())
+                    .put("album", song?.album.orEmpty())
+            }
+            "getPlayTime" -> JSONObject().put(
+                "time",
+                (PlayerManager.playbackPositionFlow.value.coerceAtLeast(0L) / 1000L).toInt()
+            )
+            "getSupportMediaTypes" -> JSONArray().put(MEDIA_TYPE_MUSIC)
+            "getSupportMediaSource" -> JSONArray().put(MEDIA_SOURCE_ONLINE_MUSIC)
+            "getSupportPatterns" -> JSONArray().apply {
+                put("CYCLE")
+                put("LOOP")
+                put("RANDOM")
+            }
+            "getCurPattern" -> currentPattern()
+            else -> null
+        }
+        if (msg == null) {
+            sendResult(method, CODE_NOT_SUPPORT)
+        } else {
+            sendResult(method, CODE_SUCCESS, msg)
+        }
+    }
+
+    private fun sendResult(action: String, code: Int, msg: Any? = null) {
+        val json = JSONObject().apply {
+            put("action", action)
+            put("code", code)
+            if (msg != null) put("msg", msg)
+        }
+        sendRawResult(json.toString())
+    }
+
+    private fun sendRawResult(result: String) {
+        val ctx = appContext ?: return
+        try {
+            val intent = Intent(ACTION_COMMON_RESULT).apply {
+                setPackage(PKG_AUTOVOICE)
+                addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+                putExtra("mediaApp", ctx.packageName)
+                putExtra("result", result)
+            }
+            ctx.sendBroadcast(intent)
+            Log.d(TAG, "reply mediaApp=${ctx.packageName} result=$result")
+        } catch (error: Throwable) {
+            Log.w(TAG, "send result failed", error)
+        }
+    }
+
+    private fun playbackState(): Int =
+        if (PlayerManager.isPlayingFlow.value) STATE_PLAY else STATE_PAUSE
+
+    private fun currentPattern(): String {
+        if (PlayerManager.shuffleModeFlow.value) return "RANDOM"
+        return if (PlayerManager.repeatModeFlow.value == QueueRepeatMode.ONE) "LOOP" else "CYCLE"
+    }
+
+    private fun parsePatternParam(param: String?): String? {
+        if (param.isNullOrBlank()) return null
+        return try {
+            val obj = JSONObject(param)
+            obj.optString("pattern").takeIf { it.isNotBlank() }
+                ?: obj.optString("playPattern").takeIf { it.isNotBlank() }
+                ?: obj.optString("mode").takeIf { it.isNotBlank() }
+        } catch (error: Throwable) {
+            param.trim().trim('"')
+        }
+    }
+
+    private fun applyPlayPattern(rawPattern: String?): Boolean {
+        val pattern = rawPattern?.trim()?.uppercase() ?: return false
+        return when (pattern) {
+            "RANDOM", "SHUFFLE" -> {
+                PlayerManager.setShuffle(true)
+                true
+            }
+            "LOOP", "SINGLE", "SINGLE_LOOP", "SINGLELOOP" -> {
+                PlayerManager.setShuffle(false)
+                ensureRepeatMode(QueueRepeatMode.ONE)
+            }
+            "CYCLE", "LIST", "LIST_LOOP", "ORDER", "ALL" -> {
+                PlayerManager.setShuffle(false)
+                ensureRepeatMode(QueueRepeatMode.ALL)
+            }
+            else -> false
+        }
+    }
+
+    private fun ensureRepeatMode(target: Int): Boolean {
+        repeat(3) {
+            if (PlayerManager.repeatModeFlow.value == target) return true
+            PlayerManager.cycleRepeatMode()
+        }
+        return PlayerManager.repeatModeFlow.value == target
+    }
+
+    private suspend fun favoriteCurrent(context: Context, add: Boolean): Boolean {
+        BydVoiceCommandHandler.ensurePlayer(context)
+        if (PlayerManager.currentSongFlow.value == null) return false
+        if (add) PlayerManager.addCurrentToFavorites() else PlayerManager.removeCurrentFromFavorites()
+        return true
+    }
+
+    private fun parseTimeSeconds(param: String?): Long? {
+        val obj = try {
+            if (param.isNullOrBlank()) null else JSONObject(param)
+        } catch (error: Throwable) {
+            null
+        } ?: return null
+        if (!obj.has("time")) return null
+        return obj.optLong("time").takeIf { it >= 0L }
+    }
+
+    private fun parseTimeSecondsOrNull(param: String?): Long? = parseTimeSeconds(param)
+
+    private data class SearchParam(val keyword: String?, val artist: String?)
+
+    private fun parseSearchParam(param: String?): SearchParam {
+        if (param.isNullOrBlank()) return SearchParam(null, null)
+        return try {
+            val obj = JSONObject(param)
+            val song = obj.optString("song").trim().takeIf { it.isNotEmpty() }
+                ?: obj.optString("keyword").trim().takeIf { it.isNotEmpty() }
+                ?: obj.optString("name").trim().takeIf { it.isNotEmpty() }
+            val artist = obj.optString("artist").trim().takeIf { it.isNotEmpty() }
+                ?: obj.optString("singer").trim().takeIf { it.isNotEmpty() }
+            if (song == null && artist == null) {
+                val all = mutableListOf<String>()
+                collectStringValues(obj, all)
+                val joined = all.joinToString(" ").trim().takeIf { it.isNotEmpty() }
+                SearchParam(joined, null)
+            } else {
+                SearchParam(song, artist)
+            }
+        } catch (error: Throwable) {
+            SearchParam(param.trim(), null)
+        }
+    }
+
+    private fun collectStringValues(value: Any?, out: MutableList<String>) {
+        when (value) {
+            is String -> if (value.isNotBlank()) out.add(value.trim())
+            is JSONObject -> {
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    collectStringValues(value.opt(keys.next()), out)
+                }
+            }
+            is JSONArray -> {
+                for (i in 0 until value.length()) {
+                    collectStringValues(value.opt(i), out)
+                }
+            }
+        }
+    }
+
+    private fun bringAppToFront(context: Context) {
+        try {
+            val intent = Intent().apply {
+                setClassName(context.packageName, "moe.ouom.neriplayer.activity.AppHostActivity")
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+            }
+            context.startActivity(intent)
+        } catch (error: Throwable) {
+            Log.w(TAG, "bring app to front failed", error)
+        }
+    }
+
+    /** 小迪远程调用 IBydMediaListener 的回调桩。 */
+    private class BydMediaListenerBinder : Binder() {
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            when (code) {
+                1 -> {
+                    data.enforceInterface(LISTENER_DESCRIPTOR)
+                    data.readStrongBinder()
+                    reply?.writeNoException()
+                    return true
+                }
+                2, 3, 4 -> {
+                    data.enforceInterface(LISTENER_DESCRIPTOR)
+                    val method = data.readString().orEmpty()
+                    val param = data.readString()
+                    reply?.writeNoException()
+                    Log.d(TAG, "listener transact code=$code method=$method param=$param")
+                    BydMediaBridge.dispatchFromListener(code, method, param)
+                    return true
+                }
+                1598968902 -> {
+                    reply?.writeString(LISTENER_DESCRIPTOR)
+                    return true
+                }
+                else -> return super.onTransact(code, data, reply, flags)
+            }
+        }
+    }
+}

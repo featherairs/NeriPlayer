@@ -92,36 +92,58 @@ internal object BydVoiceCommandHandler {
         rawArtist: String?,
         rawTags: String?
     ) {
+        val word = rawKeyword?.takeIf { it.isNotBlank() } ?: rawTags
+        searchAndPlay(context, word, rawArtist)
+    }
+
+    /**
+     * 按 歌名/关键词 + 歌手 搜索并开始播放。
+     * 供旧 AUTOVOICE_* 广播与官方 AUTOVOICE_COMMON_* 协议共用。
+     */
+    internal suspend fun searchAndPlay(
+        context: Context,
+        rawWord: String?,
+        rawArtist: String?
+    ): Boolean {
         val artist = rawArtist?.trim()?.takeIf { it.isNotEmpty() }
-        val word = (rawKeyword?.takeIf { it.isNotBlank() } ?: rawTags)
+        val word = rawWord?.trim()?.takeIf { it.isNotEmpty() }
             ?.let(::stripPlayPrefix)
+            ?.let(::stripPlaySuffix)
             ?.takeIf { it.isNotEmpty() }
         if (word == null && artist == null) {
-            handleContinue(context)
-            return
+            Log.w(TAG, "voice search empty query")
+            return false
         }
 
-        val query = listOfNotNull(artist, word).joinToString(" ").trim()
-        var songs = searchNeteaseSongs(query)
-        // 歌手 + 歌名组合没搜到，退化为按歌手搜索
-        if (songs.isEmpty() && artist != null && word != null) {
-            songs = searchNeteaseSongs(artist)
-        }
-        if (songs.isEmpty() && word != null && word != artist) {
-            songs = searchNeteaseSongs(word)
+        val queries = buildList {
+            add(listOfNotNull(word, artist).joinToString(" ").trim())
+            if (artist != null) add(artist)
+            if (word != null && word != artist) add(word)
+        }.filter { it.isNotEmpty() }.distinct()
+
+        var songs = emptyList<SongItem>()
+        var usedQuery = queries.firstOrNull().orEmpty()
+        for (query in queries) {
+            val found = searchNeteaseSongs(query)
+            if (found.isNotEmpty()) {
+                songs = found
+                usedQuery = query
+                break
+            }
         }
         if (songs.isEmpty()) {
-            Log.w(TAG, "voice search no result: query=$query")
-            handleContinue(context)
-            return
+            Log.w(TAG, "voice search no result: queries=$queries")
+            return false
         }
 
-        val ranked = rankExploreSongSearchResults(word ?: artist ?: query, songs)
+        val ranked = rankExploreSongSearchResults(word ?: artist ?: usedQuery, songs)
             .take(MAX_QUEUE_SIZE)
+        if (ranked.isEmpty()) return false
         ensurePlayer(context)
-        Log.d(TAG, "voice search play ${ranked.size} songs for query=$query top=${ranked.firstOrNull()?.name}")
+        Log.d(TAG, "voice search play ${ranked.size} songs for query=$usedQuery top=${ranked.firstOrNull()?.name}")
         PlayerManager.playPlaylist(ranked, 0)
         startPlaybackService(context)
+        return true
     }
 
     private suspend fun searchNeteaseSongs(query: String): List<SongItem> {
@@ -152,31 +174,55 @@ internal object BydVoiceCommandHandler {
         startPlaybackService(context)
     }
 
-    private suspend fun handleContinue(context: Context) {
+    internal suspend fun handleContinue(context: Context): Boolean {
         ensurePlayer(context)
         if (!PlayerManager.hasItems()) {
             Log.d(TAG, "no queue restored yet, ignore continue")
-            return
+            return false
         }
         PlayerManager.play()
         startPlaybackService(context)
+        return true
     }
 
-    private suspend fun handleTransport(context: Context, command: String) {
+    internal suspend fun handleTransport(context: Context, command: String): Boolean {
         ensurePlayer(context)
-        when (command) {
+        return when (command) {
             "play" -> {
-                if (!PlayerManager.hasItems()) return
-                PlayerManager.play()
-                startPlaybackService(context)
+                if (!PlayerManager.hasItems()) false
+                else {
+                    PlayerManager.play()
+                    startPlaybackService(context)
+                    true
+                }
             }
-            "pause" -> PlayerManager.pause()
+            "pause" -> {
+                PlayerManager.pause()
+                true
+            }
             "toggle" -> {
-                PlayerManager.togglePlayPause()
-                startPlaybackService(context)
+                if (!PlayerManager.hasItems()) false
+                else {
+                    PlayerManager.togglePlayPause()
+                    startPlaybackService(context)
+                    true
+                }
             }
-            "next" -> PlayerManager.next()
-            "previous" -> PlayerManager.previous()
+            "next" -> {
+                if (!PlayerManager.hasItems()) false
+                else {
+                    PlayerManager.next()
+                    true
+                }
+            }
+            "previous" -> {
+                if (!PlayerManager.hasItems()) false
+                else {
+                    PlayerManager.previous()
+                    true
+                }
+            }
+            else -> false
         }
     }
 
@@ -196,7 +242,7 @@ internal object BydVoiceCommandHandler {
         handleTransport(context, command)
     }
 
-    private suspend fun ensurePlayer(context: Context) {
+    internal suspend fun ensurePlayer(context: Context) {
         if (PlayerManager.isPlayerInitialized()) return
         val app = context.applicationContext as? Application ?: return
         // 与 App 启动路径一致：在 IO 上预读设置与上次播放快照，再把内存态交给 PlayerManager
@@ -207,7 +253,7 @@ internal object BydVoiceCommandHandler {
         }
     }
 
-    private fun startPlaybackService(context: Context) {
+    internal fun startPlaybackService(context: Context) {
         runCatching {
             AudioPlayerService.startSyncService(
                 context = context.applicationContext ?: context,
@@ -233,6 +279,18 @@ internal object BydVoiceCommandHandler {
         enPrefixes.forEach { prefix ->
             if (lower.startsWith(prefix) && text.length > prefix.length) {
                 return text.substring(prefix.length).trim()
+            }
+        }
+        return text
+    }
+
+    /** 去掉“周杰伦的歌/歌曲/音乐”这类口语后缀，避免按歌手搜索时搜不到 */
+    private fun stripPlaySuffix(raw: String): String {
+        val text = raw.trim()
+        val suffixes = listOf("的歌曲", "的音乐", "的歌")
+        suffixes.forEach { suffix ->
+            if (text.endsWith(suffix) && text.length > suffix.length + 1) {
+                return text.removeSuffix(suffix).trim()
             }
         }
         return text

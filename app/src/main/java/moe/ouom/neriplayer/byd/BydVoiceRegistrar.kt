@@ -8,7 +8,7 @@ import moe.ouom.neriplayer.util.platform.isBydHeadUnit
 /**
  * 向小迪（com.byd.autovoice）注册为第三方音乐应用。
  *
- * 小迪的媒体控制表只在包名属于 BYD 白名单（如 com.netease.cloudmusic.iot）时放进来的登记，
+ * 小迪的媒体控制表只在包名属于 BYD 白名单（如 com.luna.music.car 汽水音乐车机版）时放进来的登记，
  * 普通包名会被静默丢弃；因此该注册只在 BYD 车机上、且仅对 BYD 白名单包名构建有意义。
  */
 internal object BydVoiceRegistrar {

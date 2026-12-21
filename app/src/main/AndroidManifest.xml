@@ -408,7 +408,7 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- BYD 小迪语音：白名单包名（com.netease.cloudmusic.iot）下接收 AUTOVOICE 广播与旧酷我车机按键广播 -->
+        <!-- BYD 小迪语音：白名单包名（com.luna.music.car 汽水音乐车机版）下接收 AUTOVOICE 广播与旧酷我车机按键广播 -->
         <receiver
             android:name=".byd.BydVoiceReceiver"
             android:exported="true">

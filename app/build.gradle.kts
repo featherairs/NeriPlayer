@@ -41,11 +41,11 @@ val coverageSources = tasks.register<Sync>("collectCoverageSources") {
 
 val isGithubPullRequest = providers.environmentVariable("GITHUB_EVENT_NAME").orNull == "pull_request"
 
-// BYD fork：让小迪把本应用当成白名单里的音乐应用（默认网易云 IoT 版包名），
+// BYD fork：让小迪把本应用当成白名单里的音乐应用（默认汽水音乐车机版包名 com.luna.music.car），
 // 同时给小迪一个可绑定的控制服务登记名；非 BYD 构建不受影响。
 val bydBuildEnabled = (project.findProperty("neri.byd.enabled") as String?)?.toBoolean() ?: false
 val bydApplicationId = (project.findProperty("neri.byd.applicationId") as String?)
-    ?.takeIf { it.isNotBlank() } ?: "com.netease.cloudmusic.iot"
+    ?.takeIf { it.isNotBlank() } ?: "com.luna.music.car"
 val isIdeBuild = listOf("android.injected.invoked.from.ide", "idea.active").any { propertyName ->
     (project.findProperty(propertyName) as String?)?.toBoolean() == true ||
         providers.systemProperty(propertyName).orNull?.toBoolean() == true

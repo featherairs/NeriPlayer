@@ -22,12 +22,12 @@ internal object BydDebugOverlay {
     fun show(activity: ComponentActivity) {
         if (!BydBridgeDebug.TOAST_ENABLED) return
         if (activity.isFinishing || activity.isDestroyed) return
-        val text = BydBridgeDebug.snapshot(activity)
-        val hash = text.hashCode()
+        val snapshotText = BydBridgeDebug.snapshot(activity)
+        val hash = snapshotText.hashCode()
         if (hash == lastShownHash) return
         lastShownHash = hash
 
-        val content = buildHeader(activity) + "\n----\n" + text
+        val content = buildHeader(activity) + "\n----\n" + snapshotText
         val density = activity.resources.displayMetrics.density
         val pad = (12 * density).toInt()
         val textView = TextView(activity).apply {

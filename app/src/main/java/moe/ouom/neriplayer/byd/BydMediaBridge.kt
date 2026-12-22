@@ -242,11 +242,11 @@ internal object BydMediaBridge {
 
     private suspend fun handleControl(context: Context, method: String, param: String?) {
         Log.d(TAG, "control method=$method param=$param")
-        val result: Boolean = when (method) {
-            "play", "pause", "next", "previous" -> {
-                if (method == "play") bringAppToFront(context)
-                BydVoiceCommandHandler.handleTransport(context, method)
-            }
+        val transportAction = normalizeTransportMethod(method)
+        val result: Boolean = if (transportAction != null) {
+            if (transportAction == "play") bringAppToFront(context)
+            BydVoiceCommandHandler.handleTransport(context, transportAction)
+        } else when (method) {
             "setPlayPattern" -> applyPlayPattern(parsePatternParam(param))
             "jumpToPlay" -> {
                 val seconds = parseTimeSeconds(param)
@@ -284,6 +284,13 @@ internal object BydMediaBridge {
 
     private suspend fun handleOperation(context: Context, method: String, param: String?) {
         Log.d(TAG, "operation method=$method param=$param")
+        val transportAction = normalizeTransportMethod(method)
+        if (transportAction != null) {
+            if (transportAction == "play") bringAppToFront(context)
+            val ok = BydVoiceCommandHandler.handleTransport(context, transportAction)
+            sendResult(method, if (ok) CODE_SUCCESS else CODE_NO_DATA)
+            return
+        }
         when (method) {
             "searchMusic" -> {
                 val (keyword, artist) = parseSearchParam(param)
@@ -294,11 +301,6 @@ internal object BydMediaBridge {
                     "点歌 $keyword${if (artist != null) " / $artist" else ""} -> ${if (ok) "已播放" else "未找到"}"
                 )
                 BydBridgeDebug.log("searchMusic keyword=$keyword artist=$artist ok=$ok")
-                sendResult(method, if (ok) CODE_SUCCESS else CODE_NO_DATA)
-            }
-            "play", "pause", "next", "previous" -> {
-                if (method == "play") bringAppToFront(context)
-                val ok = BydVoiceCommandHandler.handleTransport(context, method)
                 sendResult(method, if (ok) CODE_SUCCESS else CODE_NO_DATA)
             }
             "playFavorite", "playLately", "playRecommend", "playMySongList",
@@ -491,6 +493,17 @@ internal object BydMediaBridge {
             }
         }
     }
+
+    /** 兼容各版本 DiLink 对播放控制的命名差异 */
+    private fun normalizeTransportMethod(raw: String): String? =
+        when (raw.trim().lowercase().replace("_", "").replace("-", "")) {
+            "play", "resume", "continue", "continueplay", "start" -> "play"
+            "pause", "stop" -> "pause"
+            "next", "nexttrack", "nextsong" -> "next"
+            "previous", "prev", "prevtrack", "prevsong", "previoussong" -> "previous"
+            "toggle", "playpause", "toggleplaypause", "togglepause", "playorpause" -> "toggle"
+            else -> null
+        }
 
     private fun bringAppToFront(context: Context) {
         try {

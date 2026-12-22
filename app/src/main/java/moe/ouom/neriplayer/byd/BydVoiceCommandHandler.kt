@@ -195,8 +195,9 @@ internal object BydVoiceCommandHandler {
 
     internal suspend fun handleTransport(context: Context, command: String): Boolean {
         ensurePlayer(context)
+        val before = "init=${PlayerManager.isPlayerInitialized()} hasItems=${PlayerManager.hasItems()} playing=${PlayerManager.isPlayingFlow.value}"
         val result = when (command) {
-            "play" -> {
+            "play", "resume", "continue" -> {
                 if (!PlayerManager.hasItems()) false
                 else {
                     PlayerManager.play()
@@ -232,7 +233,7 @@ internal object BydVoiceCommandHandler {
             }
             else -> false
         }
-        BydBridgeDebug.record("transport $command -> ok=$result hasItems=${PlayerManager.hasItems()}")
+        BydBridgeDebug.record("transport $command -> ok=$result $before afterPlaying=${PlayerManager.isPlayingFlow.value} hasItems=${PlayerManager.hasItems()}")
         return result
     }
 

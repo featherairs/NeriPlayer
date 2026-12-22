@@ -54,6 +54,8 @@ internal object BydVoiceCommandHandler {
     suspend fun dispatch(context: Context, intent: Intent) {
         val action = intent.action ?: return
         val extras = intent.extras
+        val rawExtras = extras?.let { b -> b.keySet().joinToString { key -> "$key=${b.get(key)}" } }.orEmpty()
+        BydBridgeDebug.record("dispatch action=$action extras=${rawExtras.take(200)}")
         Log.d(
             TAG,
             "voice action=$action extras=${extras?.keySet()?.joinToString { key -> "$key=${extras.get(key)}" }}"
@@ -120,6 +122,7 @@ internal object BydVoiceCommandHandler {
             if (artist != null) add(artist)
             if (word != null && word != artist) add(word)
         }.filter { it.isNotEmpty() }.distinct()
+        BydBridgeDebug.record("searchAndPlay word=${word.orEmpty()} artist=${artist.orEmpty()} queries=$queries")
 
         var songs = emptyList<SongItem>()
         var usedQuery = queries.firstOrNull().orEmpty()
@@ -133,14 +136,19 @@ internal object BydVoiceCommandHandler {
         }
         if (songs.isEmpty()) {
             Log.w(TAG, "voice search no result: queries=$queries")
+            BydBridgeDebug.record("search no result queries=$queries")
             return false
         }
 
         val ranked = rankExploreSongSearchResults(word ?: artist ?: usedQuery, songs)
             .take(MAX_QUEUE_SIZE)
-        if (ranked.isEmpty()) return false
+        if (ranked.isEmpty()) {
+            BydBridgeDebug.record("search ranked empty query=$usedQuery")
+            return false
+        }
         ensurePlayer(context)
         Log.d(TAG, "voice search play ${ranked.size} songs for query=$usedQuery top=${ranked.firstOrNull()?.name}")
+        BydBridgeDebug.record("play query=$usedQuery count=${ranked.size} top=${ranked.firstOrNull()?.name}")
         PlayerManager.playPlaylist(ranked, 0)
         startPlaybackService(context)
         return true
@@ -187,7 +195,7 @@ internal object BydVoiceCommandHandler {
 
     internal suspend fun handleTransport(context: Context, command: String): Boolean {
         ensurePlayer(context)
-        return when (command) {
+        val result = when (command) {
             "play" -> {
                 if (!PlayerManager.hasItems()) false
                 else {
@@ -224,6 +232,8 @@ internal object BydVoiceCommandHandler {
             }
             else -> false
         }
+        BydBridgeDebug.record("transport $command -> ok=$result hasItems=${PlayerManager.hasItems()}")
+        return result
     }
 
     @Suppress("DEPRECATION")

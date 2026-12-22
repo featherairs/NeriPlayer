@@ -69,6 +69,14 @@
         android:name=".NeriPlayerApplication"
         tools:targetApi="33">
 
+        <!-- 与官方汽水音乐车机版（com.luna.music.car）一致的车机渠道标记，供 BYD 语音/媒体侧识别 -->
+        <meta-data
+            android:name="channel"
+            android:value="byd" />
+        <meta-data
+            android:name="device_name"
+            android:value="song" />
+
         <!-- 主界面通过 configChanges 自行切换外屏/内屏布局，向 HyperOS 等系统声明支持应用接续 -->
         <meta-data
             android:name="android.supports_size_changes"

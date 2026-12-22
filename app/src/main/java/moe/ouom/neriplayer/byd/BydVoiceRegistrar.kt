@@ -8,8 +8,8 @@ import moe.ouom.neriplayer.util.platform.isBydHeadUnit
 /**
  * 向小迪（com.byd.autovoice）注册为第三方音乐应用。
  *
- * 小迪的媒体控制表只在包名属于 BYD 白名单（如 com.luna.music.car 汽水音乐车机版）时放进来的登记，
- * 普通包名会被静默丢弃；因此该注册只在 BYD 车机上、且仅对 BYD 白名单包名构建有意义。
+ * 本构建固定使用 BYD 白名单包名 com.luna.music.car，因此不再以 isBydHeadUnit() 作为前置门槛
+ * （部分 DiLink 版本 Build 字段不含 byd 标记，会导致整个注册被跳过），仅记录到诊断面板。
  */
 internal object BydVoiceRegistrar {
     private const val TAG = "NeriBydVoice"
@@ -18,7 +18,8 @@ internal object BydVoiceRegistrar {
     private const val CONTROL_SERVICE = "moe.ouom.neriplayer.byd.BydVoiceControlService"
 
     fun register(context: Context) {
-        if (!isBydHeadUnit()) return
+        BydBridgeDebug.attach(context.applicationContext)
+        BydBridgeDebug.record("registrar pkg=${context.packageName} bydHeadUnit=${isBydHeadUnit()}")
         runCatching {
             val intent = Intent(ACTION_FUNCTION_UPDATE).apply {
                 setPackage(PKG_AUTOVOICE)
@@ -29,7 +30,11 @@ internal object BydVoiceRegistrar {
             }
             context.sendBroadcast(intent)
             Log.d(TAG, "registered as BYD music app: ${context.packageName}")
-        }.onFailure { Log.w(TAG, "register failed", it) }
+            BydBridgeDebug.record("sent FUNCTION_UPDATE")
+        }.onFailure {
+            Log.w(TAG, "register failed", it)
+            BydBridgeDebug.record("FUNCTION_UPDATE failed: ${it.javaClass.simpleName}")
+        }
         // 新协议：绑定小迪的 AUTOVOICE_MEDIA_REGISTER 服务并登记 IBydMediaListener
         BydMediaBridge.register(context)
     }

@@ -19,6 +19,11 @@ class BydVoiceControlService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent != null) {
+            val extras = intent.extras
+            val extraSummary = extras?.let { b -> b.keySet().joinToString { key -> "$key=${b.get(key)}" } }.orEmpty()
+            BydBridgeDebug.record(
+                "controlService action=${intent.action} extras=${extraSummary.take(220)}"
+            )
             val appContext = applicationContext ?: this
             CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
                 try {

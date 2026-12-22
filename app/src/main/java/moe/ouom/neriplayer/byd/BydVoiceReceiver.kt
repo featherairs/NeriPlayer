@@ -14,6 +14,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 open class BydVoiceReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent == null) return
+        val extras = intent.extras
+        val extraSummary = extras?.let { b -> b.keySet().joinToString { key -> "$key=${b.get(key)}" } }.orEmpty()
+        BydBridgeDebug.record(
+            "receiver action=${intent.action} extras=${extraSummary.take(220)}"
+        )
         BydVoiceRegistrar.register(context)
         val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()

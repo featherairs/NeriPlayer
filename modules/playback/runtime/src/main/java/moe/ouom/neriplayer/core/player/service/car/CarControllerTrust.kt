@@ -9,8 +9,6 @@ import android.content.pm.ApplicationInfo
 
 internal const val ANDROID_AUTO_PACKAGE = "com.google.android.projection.gearhead"
 private const val GOOGLE_SERVICES_PACKAGE = "com.google.android.gms"
-private const val BYD_AUTOVOICE_PACKAGE = "com.byd.autovoice"
-private const val BYD_MEDIACENTER_PACKAGE = "com.byd.mediacenter"
 
 internal fun isTrustedCarClient(
     clientPackage: String,
@@ -55,8 +53,8 @@ object CarControllerTrust {
         val packages = context.packageManager.getPackagesForUid(callerUid).orEmpty()
         val belongsToUid = clientPackage in packages
         if (!belongsToUid) return false
-        // BYD 车机小迪/媒体中心是预装系统组件，允许其按标准 MediaBrowserService 浏览与点播
-        if (clientPackage == BYD_AUTOVOICE_PACKAGE || clientPackage == BYD_MEDIACENTER_PACKAGE) return true
+        // BYD 车机小迪/媒体中心/桌面等预装组件（com.byd.*）允许按标准 MediaBrowserService 浏览与点播
+        if (clientPackage.startsWith("com.byd.") || clientPackage == "com.android.systemui") return true
         return isTrustedCarClient(
             clientPackage = clientPackage,
             packageBelongsToUid = true,

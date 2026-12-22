@@ -49,6 +49,7 @@ internal object BydMediaBridge {
     private const val PKG_AUTOVOICE = "com.byd.autovoice"
     private const val AIDL_DESCRIPTOR = "com.bydsdk.autovoice.IBydMediaAIDL"
     private const val LISTENER_DESCRIPTOR = "com.bydsdk.autovoice.IBydMediaListener"
+    private const val CALLBACK_DESCRIPTOR = "com.bydsdk.autovoice.IBydMediaCallback"
 
     private const val MEDIA_TYPE_MUSIC = 1001
     private const val MEDIA_SOURCE_ONLINE_MUSIC = 12
@@ -73,6 +74,10 @@ internal object BydMediaBridge {
     @Volatile
     private var bound = false
 
+    /** 小迪通过 IBydMediaListener.setCallback 回传的结果回调通道（IBydMediaCallback） */
+    @Volatile
+    private var mediaCallback: IBinder? = null
+
     private var reconnectAttempts = 0
     private var retryScheduled = false
 
@@ -90,6 +95,7 @@ internal object BydMediaBridge {
         override fun onServiceDisconnected(name: ComponentName?) {
             bound = false
             binding = false
+            mediaCallback = null
             BydBridgeDebug.toast(appContext, "小迪服务断开，将重连")
             scheduleRebind()
         }
@@ -97,6 +103,7 @@ internal object BydMediaBridge {
         override fun onBindingDied(name: ComponentName?) {
             bound = false
             binding = false
+            mediaCallback = null
             BydBridgeDebug.toast(appContext, "小迪服务绑定失效，将重连")
             scheduleRebind()
         }
@@ -104,6 +111,7 @@ internal object BydMediaBridge {
         override fun onNullBinding(name: ComponentName?) {
             bound = false
             binding = false
+            mediaCallback = null
             BydBridgeDebug.toast(appContext, "小迪服务返回空绑定")
             scheduleRebind()
         }
@@ -222,9 +230,10 @@ internal object BydMediaBridge {
         BydBridgeDebug.toast(ctx, "收到直调 ${kindLabel(kind)} / $method")
         scope.launch {
             try {
+                // 官方 IBydMediaListener 事务码：2 = operation，3 = control，4 = query
                 when (kind) {
-                    2 -> handleControl(ctx, method, param)
-                    3 -> handleOperation(ctx, method, param)
+                    2 -> handleOperation(ctx, method, param)
+                    3 -> handleControl(ctx, method, param)
                     4 -> handleQuery(ctx, method, param)
                 }
             } catch (error: Throwable) {
@@ -234,8 +243,8 @@ internal object BydMediaBridge {
     }
 
     private fun kindLabel(kind: Int): String = when (kind) {
-        2 -> "control"
-        3 -> "operation"
+        2 -> "operation"
+        3 -> "control"
         4 -> "query"
         else -> "kind$kind"
     }
@@ -272,6 +281,10 @@ internal object BydMediaBridge {
             }
             "collect" -> favoriteCurrent(context, add = true)
             "unCollect" -> favoriteCurrent(context, add = false)
+            "searchMusic" -> {
+                performSearchMusic(context, method, param)
+                return
+            }
             "playFavorite", "playLately", "playRecommend", "playMySongList",
             "openFavorite", "openLately", "openCollect" -> BydVoiceCommandHandler.handleContinue(context)
             else -> {
@@ -292,17 +305,7 @@ internal object BydMediaBridge {
             return
         }
         when (method) {
-            "searchMusic" -> {
-                val (keyword, artist) = parseSearchParam(param)
-                bringAppToFront(context)
-                val ok = BydVoiceCommandHandler.searchAndPlay(context, keyword, artist)
-                BydBridgeDebug.toast(
-                    context,
-                    "点歌 $keyword${if (artist != null) " / $artist" else ""} -> ${if (ok) "已播放" else "未找到"}"
-                )
-                BydBridgeDebug.log("searchMusic keyword=$keyword artist=$artist ok=$ok")
-                sendResult(method, if (ok) CODE_SUCCESS else CODE_NO_DATA)
-            }
+            "searchMusic" -> performSearchMusic(context, method, param)
             "playFavorite", "playLately", "playRecommend", "playMySongList",
             "openFavorite", "openLately", "openCollect" -> {
                 val ok = BydVoiceCommandHandler.handleContinue(context)
@@ -319,6 +322,18 @@ internal object BydMediaBridge {
             }
             else -> sendResult(method, CODE_NOT_SUPPORT)
         }
+    }
+
+    private suspend fun performSearchMusic(context: Context, method: String, param: String?) {
+        val (keyword, artist) = parseSearchParam(param)
+        bringAppToFront(context)
+        val ok = BydVoiceCommandHandler.searchAndPlay(context, keyword, artist)
+        BydBridgeDebug.toast(
+            context,
+            "点歌 $keyword${if (artist != null) " / $artist" else ""} -> ${if (ok) "已播放" else "未找到"}"
+        )
+        BydBridgeDebug.log("searchMusic keyword=$keyword artist=$artist ok=$ok")
+        sendResult(method, if (ok) CODE_SUCCESS else CODE_NO_DATA)
     }
 
     private suspend fun handleQuery(context: Context, method: String, param: String?) {
@@ -373,6 +388,26 @@ internal object BydMediaBridge {
 
     private fun sendRawResult(result: String) {
         val ctx = appContext ?: return
+        // 官方 BYDMediaListenerImpl.notifyRawResult 走 setCallback 回传的 IBydMediaCallback.i(app, result)
+        val callback = mediaCallback
+        if (callback != null && callback.isBinderAlive) {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(CALLBACK_DESCRIPTOR)
+                data.writeString(ctx.packageName)
+                data.writeString(result)
+                val ok = callback.transact(1, data, reply, 0)
+                reply.readException()
+                BydBridgeDebug.log("callback reply ok=$ok mediaApp=${ctx.packageName} result=$result")
+                return
+            } catch (error: Throwable) {
+                Log.w(TAG, "callback reply failed, fall back to broadcast", error)
+            } finally {
+                reply.recycle()
+                data.recycle()
+            }
+        }
         try {
             val intent = Intent(ACTION_COMMON_RESULT).apply {
                 setPackage(PKG_AUTOVOICE)
@@ -381,7 +416,7 @@ internal object BydMediaBridge {
                 putExtra("result", result)
             }
             ctx.sendBroadcast(intent)
-            BydBridgeDebug.log("reply mediaApp=${ctx.packageName} result=$result")
+            BydBridgeDebug.log("broadcast reply mediaApp=${ctx.packageName} result=$result")
         } catch (error: Throwable) {
             Log.w(TAG, "send result failed", error)
         }
@@ -527,8 +562,10 @@ internal object BydMediaBridge {
             when (code) {
                 1 -> {
                     data.enforceInterface(LISTENER_DESCRIPTOR)
-                    data.readStrongBinder()
+                    val callback = data.readStrongBinder()
+                    BydMediaBridge.mediaCallback = callback
                     reply?.writeNoException()
+                    BydBridgeDebug.log("收到小迪回调通道 callback=${callback != null}")
                     return true
                 }
                 2, 3, 4 -> {

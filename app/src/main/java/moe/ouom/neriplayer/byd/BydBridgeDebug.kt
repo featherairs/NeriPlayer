@@ -8,20 +8,23 @@ import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import moe.ouom.neriplayer.BuildConfig
 
 /**
- * BYD 小迪桥诊断输出（临时调试用）。
+ * BYD 小迪桥诊断输出。
  *
  * 车机上没有 adb，因此同时在三处留痕：
  *  1. logcat（tag: NeriBydMedia）
  *  2. Toast
  *  3. 应用内记录（SharedPreferences 持久化），打开 App 时弹窗展示，重启进程也不丢
  *
- * 确认协议稳定后把 [TOAST_ENABLED] 关掉并删除 [BydDebugOverlay] 调用即可。
+ * 调试面板/Toast 由构建属性 neri.byd.debugPanel 控制（见 BuildConfig.BYD_DEBUG_PANEL）：
+ * 关掉后只保留 logcat，不再弹面板、不写 SharedPreferences。
  */
 internal object BydBridgeDebug {
     const val TAG = "NeriBydMedia"
-    const val TOAST_ENABLED = true
+    val PANEL_ENABLED: Boolean = BuildConfig.BYD_DEBUG_PANEL
+    val TOAST_ENABLED: Boolean = PANEL_ENABLED
 
     private const val PREFS = "byd_bridge_debug"
     private const val KEY_EVENTS = "events"
@@ -51,6 +54,8 @@ internal object BydBridgeDebug {
     }
 
     fun record(message: String) {
+        Log.i(TAG, message)
+        if (!PANEL_ENABLED) return
         val ctx = appContext
         synchronized(this) {
             if (!loaded && ctx != null) {
@@ -63,7 +68,6 @@ internal object BydBridgeDebug {
                 }
             }
             val line = "${timeFormat.format(Date())} ${message.replace('\n', ' ').take(MAX_LINE)}"
-            Log.i(TAG, message)
             events.addLast(line)
             while (events.size > MAX_EVENTS) events.removeFirst()
             if (ctx != null) {

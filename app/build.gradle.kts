@@ -46,6 +46,9 @@ val isGithubPullRequest = providers.environmentVariable("GITHUB_EVENT_NAME").orN
 val bydBuildEnabled = (project.findProperty("neri.byd.enabled") as String?)?.toBoolean() ?: false
 val bydApplicationId = (project.findProperty("neri.byd.applicationId") as String?)
     ?.takeIf { it.isNotBlank() } ?: "com.luna.music.car"
+// true = 带应用内「小迪联调记录」面板与 Toast 的调试版；false = 干净版（仅 logcat）
+val bydDebugPanelEnabled =
+    (project.findProperty("neri.byd.debugPanel") as String?)?.toBoolean() ?: true
 val isIdeBuild = listOf("android.injected.invoked.from.ide", "idea.active").any { propertyName ->
     (project.findProperty(propertyName) as String?)?.toBoolean() == true ||
         providers.systemProperty(propertyName).orNull?.toBoolean() == true
@@ -126,6 +129,7 @@ android {
 
         buildConfigField("String", "BUILD_UUID", "\"${buildUUID}\"")
         buildConfigField("String", "TAG", "\"[NeriPlayer]\"")
+        buildConfigField("boolean", "BYD_DEBUG_PANEL", bydDebugPanelEnabled.toString())
         buildConfigField("long", "BUILD_TIMESTAMP", "${buildTimestamp}L")
 
 

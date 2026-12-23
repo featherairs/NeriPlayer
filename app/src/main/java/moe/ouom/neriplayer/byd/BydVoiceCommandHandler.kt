@@ -180,8 +180,9 @@ internal object BydVoiceCommandHandler {
     }
 
     /**
-     * 「播放歌曲 / 随机播放」：优先从「我喜欢的音乐」歌单随机挑一首；
-     * 喜欢歌单为空或读不到时，改从推荐曲库（登录态每日推荐 → 匿名推荐新歌）随机挑一首。
+     * 「播放歌曲 / 随机播放」：
+     * 优先取「我喜欢的音乐」歌单，随机打乱后整张列表从随机顺序开始播完；
+     * 喜欢歌单为空或读不到时，改从推荐曲库（登录态每日推荐 → 匿名推荐新歌）打乱后整张播放。
      */
     internal suspend fun handleRandom(context: Context): Boolean {
         ensurePlayer(context)
@@ -189,27 +190,29 @@ internal object BydVoiceCommandHandler {
         val favoriteSongs = loadFavoriteSongs(context)
         BydBridgeDebug.record("playRandom source=favorite count=${favoriteSongs.size}")
         if (favoriteSongs.isNotEmpty()) {
-            val pick = favoriteSongs.random()
-            Log.d(TAG, "voice random from favorites: ${pick.name}/${pick.artist}")
-            BydBridgeDebug.record("playRandom pick=favorite song=${pick.name} artist=${pick.artist}")
-            playRandomPick(context, pick)
+            val shuffled = favoriteSongs.shuffled()
+            val first = shuffled.first()
+            Log.d(TAG, "voice random favorites: count=${shuffled.size} first=${first.name}/${first.artist}")
+            BydBridgeDebug.record("playRandom shuffle=favorite count=${shuffled.size} first=${first.name}/${first.artist}")
+            playRandomList(context, shuffled)
             return true
         }
 
         val recommendSongs = loadRecommendSongs()
         BydBridgeDebug.record("playRandom source=recommend count=${recommendSongs.size}")
         if (recommendSongs.isNotEmpty()) {
-            val pick = recommendSongs.random()
-            Log.d(TAG, "voice random from recommend: ${pick.name}/${pick.artist}")
-            BydBridgeDebug.record("playRandom pick=recommend song=${pick.name} artist=${pick.artist}")
-            playRandomPick(context, pick)
+            val shuffled = recommendSongs.shuffled()
+            val first = shuffled.first()
+            Log.d(TAG, "voice random recommend: count=${shuffled.size} first=${first.name}/${first.artist}")
+            BydBridgeDebug.record("playRandom shuffle=recommend count=${shuffled.size} first=${first.name}/${first.artist}")
+            playRandomList(context, shuffled)
             return true
         }
         return false
     }
 
-    private fun playRandomPick(context: Context, song: SongItem) {
-        PlayerManager.playPlaylist(listOf(song), 0)
+    private fun playRandomList(context: Context, shuffledSongs: List<SongItem>) {
+        PlayerManager.playPlaylist(shuffledSongs, 0)
         startPlaybackService(context)
     }
 

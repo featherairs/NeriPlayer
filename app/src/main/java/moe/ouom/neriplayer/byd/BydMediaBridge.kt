@@ -251,6 +251,13 @@ internal object BydMediaBridge {
 
     private suspend fun handleControl(context: Context, method: String, param: String?) {
         Log.d(TAG, "control method=$method param=$param")
+        if (normalizeRandomMethod(method)) {
+            bringAppToFront(context)
+            val ok = BydVoiceCommandHandler.handleRandom(context)
+            BydBridgeDebug.log("playRandom -> shuffle=true ok=$ok")
+            sendResult(method, if (ok) CODE_SUCCESS else CODE_NO_DATA)
+            return
+        }
         val transportAction = normalizeTransportMethod(method)
         val result: Boolean = if (transportAction != null) {
             if (transportAction == "play") bringAppToFront(context)
@@ -297,6 +304,13 @@ internal object BydMediaBridge {
 
     private suspend fun handleOperation(context: Context, method: String, param: String?) {
         Log.d(TAG, "operation method=$method param=$param")
+        if (normalizeRandomMethod(method)) {
+            bringAppToFront(context)
+            val ok = BydVoiceCommandHandler.handleRandom(context)
+            BydBridgeDebug.log("playRandom(operation) -> shuffle=true ok=$ok")
+            sendResult(method, if (ok) CODE_SUCCESS else CODE_NO_DATA)
+            return
+        }
         val transportAction = normalizeTransportMethod(method)
         if (transportAction != null) {
             if (transportAction == "play") bringAppToFront(context)
@@ -538,6 +552,14 @@ internal object BydMediaBridge {
             "previous", "prev", "prevtrack", "prevsong", "previoussong" -> "previous"
             "toggle", "playpause", "toggleplaypause", "togglepause", "playorpause" -> "toggle"
             else -> null
+        }
+
+    /** 兼容小迪“播放歌曲/随机播放”下发的 playRandom 命名变体 */
+    private fun normalizeRandomMethod(raw: String): Boolean =
+        when (raw.trim().lowercase().replace("_", "").replace("-", "")) {
+            "playrandom", "randomplay", "playshuffle", "shuffleplay",
+            "playmoderandom", "random", "shuffle" -> true
+            else -> false
         }
 
     private fun bringAppToFront(context: Context) {

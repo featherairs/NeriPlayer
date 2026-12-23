@@ -174,12 +174,13 @@ internal object BydVoiceCommandHandler {
         }
     }
 
-    private suspend fun handleRandom(context: Context) {
+    internal suspend fun handleRandom(context: Context): Boolean {
         ensurePlayer(context)
-        if (!PlayerManager.hasItems()) return
+        if (!PlayerManager.hasItems() && !handleContinue(context)) return false
         PlayerManager.setShuffle(true)
         PlayerManager.play()
         startPlaybackService(context)
+        return true
     }
 
     internal suspend fun handleContinue(context: Context): Boolean {

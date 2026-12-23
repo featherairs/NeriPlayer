@@ -459,15 +459,15 @@ internal object BydMediaBridge {
     private fun applyPlayPattern(rawPattern: String?): Boolean {
         val pattern = rawPattern?.trim()?.uppercase() ?: return false
         return when (pattern) {
-            "RANDOM", "SHUFFLE" -> {
+            "RANDOM", "SHUFFLE", "随机", "随机播放", "1" -> {
                 PlayerManager.setShuffle(true)
                 true
             }
-            "LOOP", "SINGLE", "SINGLE_LOOP", "SINGLELOOP" -> {
+            "LOOP", "SINGLE", "SINGLE_LOOP", "SINGLELOOP", "单曲", "单曲循环", "0" -> {
                 PlayerManager.setShuffle(false)
                 ensureRepeatMode(QueueRepeatMode.ONE)
             }
-            "CYCLE", "LIST", "LIST_LOOP", "ORDER", "ALL" -> {
+            "CYCLE", "LIST", "LIST_LOOP", "ORDER", "ALL", "SEQUENTIAL", "顺序播放", "列表循环" -> {
                 PlayerManager.setShuffle(false)
                 ensureRepeatMode(QueueRepeatMode.ALL)
             }

@@ -7,11 +7,15 @@ import android.util.Log
 import android.view.KeyEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import moe.ouom.neriplayer.core.di.AppContainer
 import moe.ouom.neriplayer.core.player.PlayerManager
 import moe.ouom.neriplayer.core.player.service.AudioPlayerService
 import moe.ouom.neriplayer.core.startup.player.PlayerPreloadedInitializer
+import moe.ouom.neriplayer.data.local.playlist.LocalPlaylistRepository
+import moe.ouom.neriplayer.data.local.playlist.system.FavoritesPlaylist
 import moe.ouom.neriplayer.data.model.SongItem
 import moe.ouom.neriplayer.ui.viewmodel.tab.NeteaseExploreSearchType
+import moe.ouom.neriplayer.ui.viewmodel.tab.parseNeteaseHomeSongs
 import moe.ouom.neriplayer.ui.viewmodel.tab.parseNeteaseSearchResults
 import moe.ouom.neriplayer.ui.viewmodel.tab.rankExploreSongSearchResults
 import moe.ouom.neriplayer.ui.viewmodel.tab.searchSongItems
@@ -50,6 +54,7 @@ internal object BydVoiceCommandHandler {
     private const val EXTRA_BYD_TAGS = "EXTRA_PROGRAM_TAGS"
 
     private const val MAX_QUEUE_SIZE = 20
+    private const val RANDOM_RECOMMEND_LIMIT = 30
 
     suspend fun dispatch(context: Context, intent: Intent) {
         val action = intent.action ?: return
@@ -174,13 +179,72 @@ internal object BydVoiceCommandHandler {
         }
     }
 
+    /**
+     * 「播放歌曲 / 随机播放」：优先从「我喜欢的音乐」歌单随机挑一首；
+     * 喜欢歌单为空或读不到时，改从推荐曲库（登录态每日推荐 → 匿名推荐新歌）随机挑一首。
+     */
     internal suspend fun handleRandom(context: Context): Boolean {
         ensurePlayer(context)
-        if (!PlayerManager.hasItems() && !handleContinue(context)) return false
-        PlayerManager.setShuffle(true)
-        PlayerManager.play()
+
+        val favoriteSongs = loadFavoriteSongs(context)
+        BydBridgeDebug.record("playRandom source=favorite count=${favoriteSongs.size}")
+        if (favoriteSongs.isNotEmpty()) {
+            val pick = favoriteSongs.random()
+            Log.d(TAG, "voice random from favorites: ${pick.name}/${pick.artist}")
+            BydBridgeDebug.record("playRandom pick=favorite song=${pick.name} artist=${pick.artist}")
+            playRandomPick(context, pick)
+            return true
+        }
+
+        val recommendSongs = loadRecommendSongs()
+        BydBridgeDebug.record("playRandom source=recommend count=${recommendSongs.size}")
+        if (recommendSongs.isNotEmpty()) {
+            val pick = recommendSongs.random()
+            Log.d(TAG, "voice random from recommend: ${pick.name}/${pick.artist}")
+            BydBridgeDebug.record("playRandom pick=recommend song=${pick.name} artist=${pick.artist}")
+            playRandomPick(context, pick)
+            return true
+        }
+        return false
+    }
+
+    private fun playRandomPick(context: Context, song: SongItem) {
+        PlayerManager.playPlaylist(listOf(song), 0)
         startPlaybackService(context)
-        return true
+    }
+
+    private fun loadFavoriteSongs(context: Context): List<SongItem> {
+        return runCatching {
+            val appContext = context.applicationContext ?: context
+            val playlists = LocalPlaylistRepository.getInstance(appContext).playlists.value
+            FavoritesPlaylist.firstOrNull(playlists, appContext)?.songs.orEmpty()
+        }.onFailure { Log.w(TAG, "load favorite songs failed", it) }
+            .getOrDefault(emptyList())
+    }
+
+    private suspend fun loadRecommendSongs(): List<SongItem> {
+        val client = AppContainer.neteaseClient
+        // 已登录：优先网易云「每日推荐」；未登录或失败时退回匿名「推荐新歌」
+        if (runCatching { client.hasLogin() }.getOrDefault(false)) {
+            val daily = runCatching {
+                val raw = withContext(Dispatchers.IO) {
+                    client.getDailyRecommendedSongs(afresh = true)
+                }
+                parseNeteaseHomeSongs(raw)
+            }.onFailure { Log.w(TAG, "daily recommend songs failed", it) }
+                .getOrDefault(emptyList())
+            if (daily.isNotEmpty()) return daily
+        }
+        return runCatching {
+            val raw = withContext(Dispatchers.IO) {
+                client.getPersonalizedNewSongs(
+                    limit = RANDOM_RECOMMEND_LIMIT,
+                    usePersistedCookies = false
+                )
+            }
+            parseNeteaseHomeSongs(raw)
+        }.onFailure { Log.w(TAG, "personalized new songs failed", it) }
+            .getOrDefault(emptyList())
     }
 
     internal suspend fun handleContinue(context: Context): Boolean {
